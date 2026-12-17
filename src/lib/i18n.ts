@@ -246,6 +246,7 @@ export const STRINGS = {
   stageFinishing:       { id: "Merapikan pesananmu…",         en: "Tidying up your order…" },
   exampleSpeech:        { id: "Contoh ucapan",                en: "Example phrasing" },
   micDenied:           { id: "Tidak dapat mengakses mikrofon. Mohon izinkan akses mikrofon.", en: "Cannot access the microphone. Please allow microphone access." },
+  noSound:              { id: "Suaramu tidak terdengar. Cek mikrofon, lalu coba lagi.", en: "We couldn't hear anything. Check your microphone and try again." },
   genericError:         { id: "Terjadi kesalahan.",           en: "Something went wrong." },
 
   // Categories

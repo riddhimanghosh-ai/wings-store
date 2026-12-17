@@ -9,6 +9,25 @@ import ProcessingStages from "@/components/ProcessingStages";
 
 type Status = "idle" | "recording" | "uploading" | "error";
 
+/**
+ * A muted microphone records pure silence, and speech models answer silence with
+ * made-up words, which can turn into an order. Real notes peak well above this.
+ */
+async function isSilent(file: Blob) {
+  const ctx = new AudioContext();
+  try {
+    const audio = await ctx.decodeAudioData(await file.arrayBuffer());
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      if (audio.getChannelData(c).some((v) => Math.abs(v) > 0.01)) return false;
+    }
+    return true;
+  } catch {
+    return false; // can't decode it here, so let the server try
+  } finally {
+    ctx.close();
+  }
+}
+
 export default function PesanCepatPage() {
   const router = useRouter();
   const { session } = useSession();
@@ -28,6 +47,7 @@ export default function PesanCepatPage() {
     setStatus("uploading");
     setError(null);
     try {
+      if (endpoint === "voice" && (await isSilent(file))) throw new Error(t("noSound"));
       const fd = new FormData();
       fd.append("file", file, filename);
       if (session) {

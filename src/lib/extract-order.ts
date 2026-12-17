@@ -1,6 +1,4 @@
-import { generateObject, generateText, transcribe, APICallError } from "ai";
-import { groq } from "@ai-sdk/groq";
-import { startObservation } from "@langfuse/tracing";
+import { generateObject, generateText } from "ai";
 import { vertex } from "./vertex";
 import { buildOrderExtractionSchema } from "./order-schema";
 import {
@@ -11,22 +9,14 @@ import {
 } from "./numerals";
 import {
   buildCatalogPromptBlock,
-  buildSttKeytermPrompt,
   loadCatalog,
   loadKnownUnits,
 } from "./catalog";
-
-export class SttRateLimitError extends Error {
-  constructor() {
-    super("Voice transcription is temporarily busy. Please try again in a few minutes.");
-    this.name = "SttRateLimitError";
-  }
-}
+import { transcribeVoice } from "./transcribe-voice";
 
 /**
- * The pipeline runs on exactly two models: Gemini for everything that reads
- * (vision OCR, order extraction) and Groq Whisper for speech. Keep it that way
- * — a third model is a third accuracy profile to benchmark and regress.
+ * Gemini reads everything: photos, the order itself, and voice notes. Voice has
+ * fallback models, Whisper last; see transcribe-voice.ts.
  *
  * NOT the -lite tier, for either job. Measured on the fixture suite: given a
  * *correct* transcript, flash-lite deterministically drops the quantity
@@ -38,11 +28,12 @@ export class SttRateLimitError extends Error {
  * deterministically.
  */
 const GEMINI_MODEL_ID = "gemini-3.5-flash";
-const TRANSCRIPTION_MODEL_ID = "whisper-large-v3";
+/** Reads the order when the main model errors or is over its limit. */
+const BACKUP_MODEL_ID = "gemini-3.6-flash";
+/** Usually done in 2-6s, but a reply occasionally never stops: 3 minutes seen. */
+const EXTRACTION_TIMEOUT_MS = 25_000;
 
-const EXTRACTION_MODEL = vertex(GEMINI_MODEL_ID);
 const VISION_MODEL = vertex(GEMINI_MODEL_ID);
-const GROQ_TRANSCRIPTION_MODEL = groq.transcription(TRANSCRIPTION_MODEL_ID);
 
 const OCR_PROMPT = `Transcribe every line of text in this photo of a handwritten FMCG distributor order note, exactly as written, preserving line breaks. The text may be in English, Bahasa Indonesia, or a mix of both. The page may be photographed sideways or upside down — mentally rotate it and read every line.
 
@@ -53,59 +44,6 @@ Read the digits with particular care; they are the part that matters most:
 - If a digit is genuinely illegible, write it as "?" rather than guessing a plausible number.
 
 Output only the transcription, no commentary.`;
-
-async function callGroqWhisperStt(audioBuffer: Buffer, keytermPrompt: string) {
-  // `transcribe()` takes no telemetry option in AI SDK v7 — the integration
-  // only covers text/object/embed/rerank — so this stage is traced by hand.
-  // Without it the voice trace would show extraction only, and STT latency
-  // (usually the larger half) would be invisible.
-  const observation = startObservation(
-    "stt-whisper",
-    {
-      model: TRANSCRIPTION_MODEL_ID,
-      input: { keytermPrompt },
-      metadata: { provider: "groq", audioBytes: audioBuffer.byteLength },
-    },
-    { asType: "generation" }
-  );
-
-  try {
-    const { text } = await transcribe({
-      model: GROQ_TRANSCRIPTION_MODEL,
-      audio: audioBuffer,
-      providerOptions: {
-        groq: {
-          // Deliberately NO `language` hint: pinning it to "id" makes Whisper
-          // translate English orders into Indonesian ("Deliver by Friday" ->
-          // "Dilihat pada hari Jumat"). Auto-detect plus the keyterm prompt
-          // recovers Indonesian numerals without breaking English input.
-          prompt: keytermPrompt,
-          temperature: 0,
-        },
-      },
-    });
-
-    // No usageDetails: Whisper bills by audio duration, not tokens, and the
-    // duration is not in the response. Inventing a token count here would put a
-    // fabricated number next to the real Gemini ones in the cost roll-up.
-    observation.update({ output: text }).end();
-
-    return { text };
-  } catch (err) {
-    const rateLimited = APICallError.isInstance(err) && err.statusCode === 429;
-    observation
-      .update({
-        level: "ERROR",
-        statusMessage: rateLimited ? "groq rate limit (429)" : String(err),
-      })
-      .end();
-
-    if (rateLimited) {
-      throw new SttRateLimitError();
-    }
-    throw err;
-  }
-}
 
 async function callVisionOcr(imageBuffer: Buffer) {
   const { text, usage } = await generateText({
@@ -211,13 +149,19 @@ async function extractFromText(
   const catalogBlock = buildCatalogPromptBlock(catalog);
 
   const startedAt = Date.now();
-  const { object, usage, response } = await generateObject({
-    model: EXTRACTION_MODEL,
+  const extractWith = (modelId: string) => generateObject({
+    model: vertex(modelId),
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(EXTRACTION_TIMEOUT_MS),
     schema,
     instructions: buildSystemPrompt(),
     temperature: 0,
     prompt: `Product catalog:\n${catalogBlock}\n\nSource text:\n${rawText}\n\nExtract the order from the source text above.`,
     telemetry: { functionId: "extract-order" },
+  });
+  const { object, usage, response } = await extractWith(GEMINI_MODEL_ID).catch((err) => {
+    console.warn(`[extract] ${GEMINI_MODEL_ID} failed, trying ${BACKUP_MODEL_ID}:`, err);
+    return extractWith(BACKUP_MODEL_ID);
   });
   const elapsed = Date.now() - startedAt;
 
@@ -254,19 +198,16 @@ export async function extractOrderFromAudio(audioBuffer: Buffer) {
   // Loaded up front so the catalog's own brands and units can bias
   // transcription, then reused for extraction instead of hitting the DB twice.
   const [catalog, knownUnits] = await Promise.all([loadCatalog(), loadKnownUnits()]);
-  const { text } = await callGroqWhisperStt(
-    audioBuffer,
-    buildSttKeytermPrompt(catalog, knownUnits)
-  );
+  const { text, model, tokens } = await transcribeVoice(audioBuffer, catalog, knownUnits);
 
   return extractFromText(
     text,
     {
-      sourceModel: TRANSCRIPTION_MODEL_ID,
+      sourceModel: model,
       sourceConfidence: null,
       sourceMs: Date.now() - startedAt,
     },
-    0,
+    tokens,
     catalog
   );
 }

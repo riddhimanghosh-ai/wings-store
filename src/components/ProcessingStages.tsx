@@ -7,7 +7,7 @@ import { useLang, type StringKey } from "@/lib/i18n";
  * One line at a time while a voice note or photo is turned into an order.
  *
  * The stages name what the server genuinely does, in order: store the upload,
- * read it (Whisper for a voice note, Gemini vision for a photo), extract and
+ * read it (Gemini listens to a voice note or looks at a photo), extract and
  * match the items, price them against the bulk discounts, then flag anything
  * that needs review. The endpoints answer once, at the end, so there is no
  * real progress to read — the pacing is an estimate, and TAIL keeps the line

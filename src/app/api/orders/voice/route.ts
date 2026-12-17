@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { put } from "@vercel/blob";
-import { extractOrderFromAudio, SttRateLimitError } from "@/lib/extract-order";
+import { extractOrderFromAudio } from "@/lib/extract-order";
+import { SttUnavailableError } from "@/lib/transcribe-voice";
 import { persistOrder } from "@/lib/persist-order";
 import { flushTelemetry, traced } from "@/lib/telemetry";
 
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
 
   let extraction;
   try {
-    // One trace per upload: the Whisper span and the Gemini extraction span
+    // One trace per upload: the transcription span and the extraction span
     // land under it, so the cost shown against an order is the whole order.
     extraction = await traced(
       {
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
       () => extractOrderFromAudio(buffer)
     );
   } catch (err) {
-    if (err instanceof SttRateLimitError) {
+    if (err instanceof SttUnavailableError) {
       return NextResponse.json({ error: err.message }, { status: 429 });
     }
     throw err;

@@ -77,7 +77,7 @@ How it is wired:
 Three things worth knowing:
 
 1. **One trace per upload, not per model call.** A voice order is two billed
-   calls (Whisper, then Gemini) and a chat reply can be up to six. The routes
+   calls (one to transcribe, one to read the order) and a chat reply can be up to six. The routes
    wrap the pipeline in `traced()` so the cost you read is the cost of the whole
    order or turn. `userId`/`sessionId` are the customer id, so spend rolls up
    per customer.
@@ -85,11 +85,11 @@ Three things worth knowing:
    Vercel the function is frozen the moment it responds, so the exporter also
    switches to `exportMode: "immediate"` there. Tracing adds no latency to the
    upload and still nothing is dropped.
-3. **STT is traced by hand.** AI SDK v7's telemetry integration covers
-   text/object/embed/rerank but not `transcribe()`, so `callGroqWhisperStt`
-   opens its own generation observation. It records no token usage on purpose:
-   Whisper bills by audio duration, which the response does not return, and a
-   made-up token count would corrupt the roll-up.
+3. **Voice notes go to Gemini first, Whisper last.** `src/lib/transcribe-voice.ts`
+   tries `gemini-3.5-flash`, then `gemini-3.6-flash`, then Groq
+   `whisper-large-v3`. Whisper is traced by hand because AI SDK v7's telemetry
+   doesn't cover `transcribe()`, and it records no token usage: it bills by
+   audio duration, which the response does not return.
 
 ### Cost figures
 
@@ -97,11 +97,11 @@ Langfuse infers cost from `model` + token usage against its model price list.
 Two gaps to close in **Project Settings → Models** before the cost column is
 trustworthy:
 
-- `gemini-3.5-flash` / `gemini-3.5-flash-lite` — add definitions with current
+- `gemini-3.5-flash` / `gemini-3.6-flash` / `gemini-3.5-flash-lite` — add definitions with current
   Vertex per-token prices if they are not in Langfuse's defaults yet.
 - `whisper-large-v3` — priced per second of audio, so it needs a custom
-  definition (and a duration) to show cost at all. Until then voice traces show
-  Gemini cost only.
+  definition (and a duration) to show cost at all. Only voice notes that fell
+  back to Whisper are affected.
 
 Photos are **not** attached to traces (`recordInputs: false` on the
 `ocr-vision` call) to keep every upload from being copied into Langfuse. Flip
