@@ -20,6 +20,9 @@ export async function GET(req: NextRequest) {
       detectedLanguage: orders.detectedLanguage,
       orderDate: orders.orderDate,
       notes: orders.notes,
+      sourceModel: orders.sourceModel,
+      sourceConfidence: orders.sourceConfidence,
+      sourceMs: orders.sourceMs,
       extractionModel: orders.extractionModel,
       extractionTokens: orders.extractionTokens,
       extractionMs: orders.extractionMs,
@@ -50,6 +53,7 @@ export async function GET(req: NextRequest) {
       appliedDiscountPercent: orderItems.appliedDiscountPercent,
       productName: products.name,
       productBrand: products.brand,
+      productUnit: products.unit,
     })
     .from(orderItems)
     .leftJoin(products, eq(orderItems.productId, products.id));

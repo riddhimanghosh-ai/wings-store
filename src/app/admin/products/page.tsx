@@ -1,324 +1,163 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { formatIdr, categoryLabel, CATEGORY_LABELS } from "@/lib/format";
-
-type Product = {
-  id: string;
-  sku: string;
-  name: string;
-  brand: string;
-  category: string;
-  unit: string;
-  priceIdr: number;
-  discountMinQty: number | null;
-  discountPercent: number | null;
-  aliases: string[];
-};
-
-type FormState = {
-  sku: string;
-  name: string;
-  brand: string;
-  category: string;
-  unit: string;
-  priceIdr: string;
-  discountMinQty: string;
-  discountPercent: string;
-  aliases: string;
-};
-
-const EMPTY_FORM: FormState = {
-  sku: "",
-  name: "",
-  brand: "",
-  category: "household",
-  unit: "pcs",
-  priceIdr: "",
-  discountMinQty: "",
-  discountPercent: "",
-  aliases: "",
-};
-
-function toFormState(p: Product): FormState {
-  return {
-    sku: p.sku,
-    name: p.name,
-    brand: p.brand,
-    category: p.category,
-    unit: p.unit,
-    priceIdr: String(p.priceIdr),
-    discountMinQty: p.discountMinQty?.toString() ?? "",
-    discountPercent: p.discountPercent?.toString() ?? "",
-    aliases: p.aliases.join(", "),
-  };
-}
+import { Fragment, useState, type ReactNode } from "react";
+import { Button, ConfirmBox, Empty, Icon, inputClass, Notice, PageHeader, Pending, Search, Select, SidePanel, type Confirm } from "@/components/admin/ui";
+import { api, plural, sendJson, useProducts, type Product } from "@/lib/admin-data";
+import { CATEGORY_LABELS, categoryLabel, formatIdr } from "@/lib/format";
 
 export default function AdminProductsPage() {
-  const [products, setProducts] = useState<Product[] | null>(null);
-  const [editingId, setEditingId] = useState<string | "new" | null>(null);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, reload } = useProducts();
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [editing, setEditing] = useState<Product | "new" | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  function load() {
-    fetch("/api/admin/products")
-      .then((res) => res.json())
-      .then((data) => setProducts(data.products));
-  }
+  if (!data) return <><PageHeader title="Products" /><Pending error={error} onRetry={reload} what="products" /></>;
 
-  useEffect(load, []);
+  const term = search.trim().toLowerCase();
+  const rows = data.filter((p) => (category === "all" || p.category === category) && (!term || `${p.name} ${p.brand} ${p.sku} ${p.aliases.join(" ")}`.toLowerCase().includes(term)));
+  const categories = [...new Set(data.map((p) => p.category))].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b)));
 
-  const grouped = useMemo(() => {
-    if (!products) return [];
-    const map = new Map<string, Product[]>();
-    for (const p of products) {
-      const list = map.get(p.category) ?? [];
-      list.push(p);
-      map.set(p.category, list);
-    }
-    return Array.from(map.entries());
-  }, [products]);
-
-  function startEdit(p: Product) {
-    setEditingId(p.id);
-    setForm(toFormState(p));
-    setError(null);
-  }
-
-  function startNew() {
-    setEditingId("new");
-    setForm(EMPTY_FORM);
-    setError(null);
-  }
-
-  function cancelEdit() {
-    setEditingId(null);
-    setError(null);
-  }
-
-  async function handleSave() {
-    setSaving(true);
-    setError(null);
-
-    const payload = {
-      sku: form.sku.trim(),
-      name: form.name.trim(),
-      brand: form.brand.trim(),
-      category: form.category,
-      unit: form.unit.trim(),
-      priceIdr: Number(form.priceIdr) || 0,
-      discountMinQty: form.discountMinQty ? Number(form.discountMinQty) : null,
-      discountPercent: form.discountPercent ? Number(form.discountPercent) : null,
-      aliases: form.aliases
-        .split(",")
-        .map((a) => a.trim())
-        .filter(Boolean),
-    };
-
-    const url = editingId === "new" ? "/api/admin/products" : `/api/admin/products/${editingId}`;
-    const method = editingId === "new" ? "POST" : "PATCH";
-
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+  function askDelete(p: Product) {
+    setConfirm({
+      title: `Delete ${p.name}?`, body: "Stores will no longer be able to order it. This can't be undone.", action: "Delete product",
+      run: async () => {
+        setProblem(null);
+        try {
+          await api(`/api/admin/products/${p.id}`, { method: "DELETE" });
+          setEditing(null);
+        } catch {
+          setEditing(null);
+          setProblem(`Couldn't delete ${p.name}. Products that appear in past orders have to stay.`);
+        }
+        await reload();
+      },
     });
-
-    setSaving(false);
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      setError(body.error ?? "Failed to save product");
-      return;
-    }
-
-    setEditingId(null);
-    load();
-  }
-
-  async function handleDelete(id: string) {
-    if (!confirm("Delete this product?")) return;
-    await fetch(`/api/admin/products/${id}`, { method: "DELETE" });
-    load();
   }
 
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-brand-navy">Products</h1>
-          <p className="text-sm text-brand-muted">
-            {products?.length ?? 0} SKUs across {grouped.length} categories
-          </p>
+    <>
+      <PageHeader title="Products" action={<Button kind="primary" onClick={() => setEditing("new")}><Icon name="plus" className="h-4 w-4" /> Add product</Button>}>
+        {plural(data.length, "product")} in {categories.length} categories
+      </PageHeader>
+      {problem && <Notice onClose={() => setProblem(null)}>{problem}</Notice>}
+
+      <div className="rounded-lg border border-brand-border bg-brand-surface">
+        <div className="flex flex-wrap gap-2 border-b border-brand-border px-4 py-3">
+          <Search label="Search name, brand, SKU or nickname" value={search} onChange={setSearch} />
+          <Select label="Category" value={category} onChange={setCategory} options={[["all", "All categories"], ...categories.map((c) => [c, categoryLabel(c)] as [string, string])]} />
         </div>
-        <button
-          onClick={startNew}
-          className="rounded-lg bg-brand-red px-4 py-2 text-sm font-medium text-white hover:bg-brand-red-dark"
-        >
-          + Add product
-        </button>
+        {rows.length === 0 ? (
+          <Empty title="No products match"><Button className="mt-3" onClick={() => { setSearch(""); setCategory("all"); }}>Clear filters</Button></Empty>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-brand-muted">
+              <tr className="border-b border-brand-border">
+                <th className="py-2.5 pl-5 pr-3 font-medium">Product</th>
+                <th className="hidden px-3 font-medium lg:table-cell">Also known as</th>
+                <th className="hidden px-3 font-medium sm:table-cell">Bulk discount</th>
+                <th className="px-3 text-right font-medium">Price</th>
+                <th className="w-20 pr-4"><span className="sr-only">Edit</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {categories.map((c) => {
+                const group = rows.filter((p) => p.category === c);
+                if (!group.length) return null;
+                return (
+                  <Fragment key={c}>
+                    <tr className="border-b border-brand-border bg-background"><th colSpan={5} scope="colgroup" className="px-5 py-2 text-left text-sm font-semibold">{categoryLabel(c)} <span className="font-normal text-brand-muted">{group.length}</span></th></tr>
+                    {group.map((p) => (
+                      <tr key={p.id} className="border-b border-brand-border last:border-0">
+                        <td className="py-3 pl-5 pr-3"><span className="font-medium">{p.name}</span><span className="block text-brand-muted">{p.brand}, {p.sku}</span></td>
+                        <td className="hidden max-w-xs px-3 text-brand-muted lg:table-cell"><span className="line-clamp-2">{p.aliases.join(", ") || "None"}</span></td>
+                        <td className="hidden px-3 sm:table-cell">{p.discountMinQty && p.discountPercent ? `${p.discountPercent}% off from ${p.discountMinQty}` : <span className="text-brand-muted">None</span>}</td>
+                        <td className="whitespace-nowrap px-3 text-right tabular-nums"><span className="font-medium">{formatIdr(p.priceIdr)}</span><span className="block text-brand-muted">per {p.unit}</span></td>
+                        <td className="pr-4 text-right"><Button aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>Edit</Button></td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
 
-      {editingId && (
-        <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-5">
-          <h2 className="mb-4 text-sm font-semibold text-brand-navy">
-            {editingId === "new" ? "New product" : "Edit product"}
-          </h2>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <Field label="SKU">
-              <input className="input" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
-            </Field>
-            <Field label="Name">
-              <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </Field>
-            <Field label="Brand">
-              <input className="input" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
-            </Field>
-            <Field label="Category">
-              <select
-                className="input"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              >
-                {Object.entries(CATEGORY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Unit">
-              <input className="input" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
-            </Field>
-            <Field label="Price (IDR)">
-              <input
-                className="input"
-                type="number"
-                value={form.priceIdr}
-                onChange={(e) => setForm({ ...form, priceIdr: e.target.value })}
-              />
-            </Field>
-            <Field label="Discount min qty">
-              <input
-                className="input"
-                type="number"
-                value={form.discountMinQty}
-                onChange={(e) => setForm({ ...form, discountMinQty: e.target.value })}
-                placeholder="e.g. 20"
-              />
-            </Field>
-            <Field label="Discount %">
-              <input
-                className="input"
-                type="number"
-                value={form.discountPercent}
-                onChange={(e) => setForm({ ...form, discountPercent: e.target.value })}
-                placeholder="e.g. 5"
-              />
-            </Field>
-            <Field label="Aliases (comma separated)">
-              <input
-                className="input"
-                value={form.aliases}
-                onChange={(e) => setForm({ ...form, aliases: e.target.value })}
-              />
-            </Field>
-          </div>
-
-          {error && <p className="mt-3 text-sm text-brand-red">{error}</p>}
-
-          <div className="mt-4 flex gap-2">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-medium text-white hover:bg-brand-navy-light disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save"}
-            </button>
-            <button
-              onClick={cancelEdit}
-              className="rounded-lg border border-brand-border px-4 py-2 text-sm font-medium text-brand-muted hover:bg-background"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {products === null && <p className="text-sm text-brand-muted">Loading…</p>}
-
-      {grouped.map(([category, items]) => (
-        <div key={category} className="mb-6">
-          <h3 className="mb-2 text-sm font-semibold text-brand-muted">{categoryLabel(category)}</h3>
-          <div className="overflow-hidden rounded-xl border border-brand-border bg-brand-surface">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-brand-border bg-background text-left text-xs uppercase text-brand-muted">
-                  <th className="px-4 py-2">SKU</th>
-                  <th className="px-4 py-2">Name</th>
-                  <th className="px-4 py-2">Brand</th>
-                  <th className="px-4 py-2">Unit</th>
-                  <th className="px-4 py-2">Price</th>
-                  <th className="px-4 py-2">Discount</th>
-                  <th className="px-4 py-2"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((p) => (
-                  <tr key={p.id} className="border-b border-brand-border last:border-0">
-                    <td className="px-4 py-2 font-mono text-xs text-brand-muted">{p.sku}</td>
-                    <td className="px-4 py-2 font-medium">{p.name}</td>
-                    <td className="px-4 py-2 text-brand-muted">{p.brand}</td>
-                    <td className="px-4 py-2 text-brand-muted">{p.unit}</td>
-                    <td className="px-4 py-2">{formatIdr(p.priceIdr)}</td>
-                    <td className="px-4 py-2">
-                      {p.discountMinQty && p.discountPercent ? (
-                        <span className="rounded-full bg-brand-orange/15 px-2 py-0.5 text-xs font-medium text-brand-orange">
-                          {p.discountPercent}% off {p.discountMinQty}+
-                        </span>
-                      ) : (
-                        <span className="text-xs text-brand-muted">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-right">
-                      <button onClick={() => startEdit(p)} className="mr-3 text-xs font-medium text-brand-blue hover:underline">
-                        Edit
-                      </button>
-                      <button onClick={() => handleDelete(p.id)} className="text-xs font-medium text-brand-red hover:underline">
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ))}
-
-      <style jsx global>{`
-        .input {
-          width: 100%;
-          border: 1px solid var(--brand-border);
-          border-radius: 8px;
-          padding: 6px 10px;
-          font-size: 13px;
-          outline: none;
-        }
-        .input:focus {
-          border-color: var(--brand-blue);
-        }
-      `}</style>
-    </div>
+      {editing && <ProductForm product={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={reload} onDelete={askDelete} />}
+      {confirm && <ConfirmBox confirm={confirm} onClose={() => setConfirm(null)} />}
+    </>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function ProductForm({ product, onClose, onSaved, onDelete }: {
+  product: Product | null; onClose: () => void; onSaved: () => Promise<void>; onDelete: (p: Product) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const text = (k: string) => String(f.get(k) ?? "").trim();
+    const number = (k: string) => (text(k) ? Number(text(k)) : null);
+    if (!number("discountMinQty") !== !number("discountPercent")) {
+      setError("A bulk discount needs both a quantity and a percentage.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await sendJson(product ? `/api/admin/products/${product.id}` : "/api/admin/products", product ? "PATCH" : "POST", {
+        sku: text("sku"), name: text("name"), brand: text("brand"), category: text("category"), unit: text("unit"),
+        priceIdr: number("priceIdr") ?? 0, discountMinQty: number("discountMinQty"), discountPercent: number("discountPercent"),
+        aliases: text("aliases").split(",").map((a) => a.trim()).filter(Boolean),
+      });
+      await onSaved();
+      onClose();
+    } catch {
+      setError("Couldn't save. Check that the name and SKU aren't already used by another product.");
+      setBusy(false);
+    }
+  }
+
   return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-brand-muted">{label}</span>
+    <SidePanel title={product ? "Edit product" : "Add product"} subtitle={product?.name} onClose={onClose} footer={
+      <>
+        <Button kind="primary" type="submit" form="product-form" disabled={busy}>{busy ? "Saving…" : "Save product"}</Button>
+        <Button onClick={onClose}>Close</Button>
+        {product && <Button kind="danger" className="ml-auto" disabled={busy} onClick={() => onDelete(product)}>Delete</Button>}
+      </>
+    }>
+      <form id="product-form" onSubmit={save} className="grid gap-4 p-5 sm:grid-cols-2">
+        {error && <div className="sm:col-span-2"><Notice onClose={() => setError(null)}>{error}</Notice></div>}
+        <Field label="Name" wide><input name="name" required defaultValue={product?.name} className={inputClass} /></Field>
+        <Field label="Brand"><input name="brand" required defaultValue={product?.brand} className={inputClass} /></Field>
+        <Field label="SKU"><input name="sku" required defaultValue={product?.sku} className={inputClass} /></Field>
+        <Field label="Category">
+          <select name="category" defaultValue={product?.category ?? "household"} className={inputClass}>
+            {Object.entries(CATEGORY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </Field>
+        <Field label="Sold by"><input name="unit" required defaultValue={product?.unit ?? "pcs"} className={inputClass} /></Field>
+        <Field label="Price (Rp)" wide><input name="priceIdr" type="number" min={0} step={1} required defaultValue={product?.priceIdr} className={inputClass} /></Field>
+        <Field label="Bulk discount from (quantity)"><input name="discountMinQty" type="number" min={1} step={1} defaultValue={product?.discountMinQty ?? ""} className={inputClass} /></Field>
+        <Field label="Bulk discount (%)"><input name="discountPercent" type="number" min={1} max={100} step={1} defaultValue={product?.discountPercent ?? ""} className={inputClass} /></Field>
+        <Field label="Also known as" hint="Nicknames and common misspellings, separated by commas. The AI uses these to recognise the product." wide>
+          <textarea name="aliases" rows={4} defaultValue={product?.aliases.join(", ")} className={`${inputClass} h-auto py-2`} />
+        </Field>
+      </form>
+    </SidePanel>
+  );
+}
+
+function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <label className={`block text-sm ${wide ? "sm:col-span-2" : ""}`}>
+      <span className="mb-1.5 block font-medium">{label}</span>
       {children}
+      {hint && <span className="mt-1.5 block text-brand-muted">{hint}</span>}
     </label>
   );
 }

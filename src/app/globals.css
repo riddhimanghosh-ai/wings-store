@@ -1,18 +1,26 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4f6fa;
-  --foreground: #101828;
+  --background: #f5f6f8;
+  --foreground: #16202c;
 
   --brand-navy: #0b2545;
   --brand-navy-light: #163a68;
   --brand-blue: #1b5fae;
+  --brand-blue-soft: #e8f0f9;
   --brand-red: #e4002b;
   --brand-red-dark: #b8001f;
-  --brand-orange: #f5a623;
   --brand-surface: #ffffff;
-  --brand-border: #e2e6ee;
-  --brand-muted: #64748b;
+  --brand-border: #dfe3ea;
+  --brand-muted: #566274;
+
+  /* Status inks and washes, each AA on its own wash */
+  --ok: #17663a;
+  --ok-soft: #e4f3ea;
+  --warn: #8a4b00;
+  --warn-soft: #fdf0da;
+  --bad: #a8102a;
+  --bad-soft: #fce8eb;
 }
 
 @theme inline {
@@ -21,12 +29,18 @@
   --color-brand-navy: var(--brand-navy);
   --color-brand-navy-light: var(--brand-navy-light);
   --color-brand-blue: var(--brand-blue);
+  --color-brand-blue-soft: var(--brand-blue-soft);
   --color-brand-red: var(--brand-red);
   --color-brand-red-dark: var(--brand-red-dark);
-  --color-brand-orange: var(--brand-orange);
   --color-brand-surface: var(--brand-surface);
   --color-brand-border: var(--brand-border);
   --color-brand-muted: var(--brand-muted);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -35,4 +49,41 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+button:not(:disabled),
+select,
+summary {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 2px;
+}
+
+/* Side panel and confirm box, both native dialogs */
+dialog::backdrop {
+  background: rgb(11 37 69 / 0.35);
+}
+dialog.panel[open] {
+  animation: panel-in 180ms ease-out;
+}
+@keyframes panel-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.panel[open] {
+    animation: none;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

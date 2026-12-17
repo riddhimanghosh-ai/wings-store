@@ -13,12 +13,12 @@ export default function MediaPreview({
   const proxyUrl = `/api/admin/media?url=${encodeURIComponent(mediaUrl)}`;
 
   if (sourceType === "photo") {
-    // eslint-disable-next-line @next/next/no-img-element
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- private, streamed from /api/admin/media
       <img
         src={proxyUrl}
         alt="Submitted note"
-        className="max-h-64 rounded-lg border border-brand-border"
+        className="max-h-96 rounded-md border border-brand-border"
       />
     );
   }

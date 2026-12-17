@@ -3,6 +3,7 @@ import {
   uuid,
   text,
   integer,
+  real,
   timestamp,
   date,
   jsonb,
@@ -72,6 +73,11 @@ export const orders = pgTable("orders", {
   detectedLanguage: text("detected_language"),
   orderDate: date("order_date"),
   notes: text("notes"),
+  // Speech/photo-reading stage: whatever turned the audio or photo into rawText.
+  // Written by the storefront; read here to show how the AI is performing.
+  sourceModel: text("source_model"),
+  sourceConfidence: real("source_confidence"),
+  sourceMs: integer("source_ms"),
   extractionModel: text("extraction_model"),
   extractionTokens: integer("extraction_tokens"),
   extractionMs: integer("extraction_ms"),
@@ -85,7 +91,8 @@ export const orderItems = pgTable("order_items", {
     .references(() => orders.id, { onDelete: "cascade" }),
   productId: uuid("product_id").references(() => products.id),
   rawProductName: text("raw_product_name").notNull(),
-  quantity: integer("quantity").notNull(),
+  // Null when the storefront could not work out how many were asked for.
+  quantity: integer("quantity"),
   unit: text("unit").notNull().default("pcs"),
   matchConfidence: text("match_confidence"),
   unitPriceIdr: integer("unit_price_idr"),

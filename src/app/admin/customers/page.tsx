@@ -1,214 +1,83 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useMemo, useState } from "react";
+import { Button, Empty, PageHeader, Pending, Search, Select } from "@/components/admin/ui";
 import { formatIdr } from "@/lib/format";
+import { formatDay, isCancelled, needsReview, orderValue, plural, useCustomers, useOrders } from "@/lib/admin-data";
 
-type Customer = {
-  id: string;
-  storeName: string;
-  contactName: string;
-  phone: string | null;
-  city: string | null;
-  address: string | null;
-};
-
-type OrderItem = { quantity: number; unitPriceIdr: number | null };
-type Order = {
-  id: string;
-  customerId: string | null;
-  deliveryStatus: string;
-  status: string;
-  createdAt: string;
-  items: OrderItem[];
-};
+type Sort = "value" | "orders" | "recent" | "name";
 
 export default function AdminCustomersPage() {
-  const [customers, setCustomers] = useState<Customer[] | null>(null);
-  const [orders, setOrders] = useState<Order[]>([]);
+  const customers = useCustomers();
+  const orders = useOrders();
   const [search, setSearch] = useState("");
-  const [cityFilter, setCityFilter] = useState("all");
-  const [sort, setSort] = useState<"name" | "orders" | "value">("value");
+  const [city, setCity] = useState("all");
+  const [sort, setSort] = useState<Sort>("value");
 
-  useEffect(() => {
-    fetch("/api/customers")
-      .then((r) => r.json())
-      .then((d) => setCustomers(d.customers));
-    fetch("/api/orders")
-      .then((r) => r.json())
-      .then((d) => setOrders(d.orders));
-  }, []);
+  const all = useMemo(() => (customers.data ?? []).map((c) => {
+    const theirs = (orders.data ?? []).filter((o) => o.customerId === c.id);
+    return {
+      ...c,
+      count: theirs.length,
+      review: theirs.filter(needsReview).length,
+      open: theirs.filter((o) => o.deliveryStatus !== "delivered" && !isCancelled(o)).length,
+      value: theirs.filter((o) => !isCancelled(o)).reduce((s, o) => s + orderValue(o), 0),
+      last: theirs.map((o) => o.createdAt).sort().at(-1) ?? "",
+    };
+  }), [customers.data, orders.data]);
 
-  const cities = useMemo(
-    () =>
-      Array.from(new Set((customers ?? []).map((c) => c.city).filter(Boolean))).sort() as string[],
-    [customers]
-  );
+  if (!customers.data || !orders.data)
+    return <><PageHeader title="Customers" /><Pending error={customers.error || orders.error} onRetry={() => { customers.reload(); orders.reload(); }} what="customers" /></>;
 
-  const rows = useMemo(() => {
-    if (!customers) return [];
-    const term = search.trim().toLowerCase();
-
-    const enriched = customers.map((c) => {
-      const theirs = orders.filter((o) => o.customerId === c.id);
-      const value = theirs.reduce(
-        (sum, o) => sum + o.items.reduce((s, i) => s + (i.unitPriceIdr ?? 0) * i.quantity, 0),
-        0
-      );
-      return {
-        ...c,
-        orderCount: theirs.length,
-        needsReview: theirs.filter((o) => o.status === "needs_review").length,
-        active: theirs.filter(
-          (o) => o.deliveryStatus !== "delivered" && o.deliveryStatus !== "cancelled"
-        ).length,
-        value,
-        lastOrder: theirs.length
-          ? theirs.reduce(
-              (latest, o) => (new Date(o.createdAt) > new Date(latest) ? o.createdAt : latest),
-              theirs[0].createdAt
-            )
-          : null,
-      };
-    });
-
-    const filtered = enriched.filter((c) => {
-      if (cityFilter !== "all" && c.city !== cityFilter) return false;
-      if (term) {
-        const haystack = `${c.storeName} ${c.contactName} ${c.phone ?? ""} ${c.city ?? ""}`.toLowerCase();
-        if (!haystack.includes(term)) return false;
-      }
-      return true;
-    });
-
-    if (sort === "name") filtered.sort((a, b) => a.storeName.localeCompare(b.storeName));
-    else if (sort === "orders") filtered.sort((a, b) => b.orderCount - a.orderCount);
-    else filtered.sort((a, b) => b.value - a.value);
-
-    return filtered;
-  }, [customers, orders, search, cityFilter, sort]);
-
-  const totals = useMemo(
-    () => ({
-      customers: rows.length,
-      orders: rows.reduce((s, c) => s + c.orderCount, 0),
-      value: rows.reduce((s, c) => s + c.value, 0),
-    }),
-    [rows]
-  );
+  const term = search.trim().toLowerCase();
+  const rows = all
+    .filter((c) => (city === "all" || c.city === city) && (!term || `${c.storeName} ${c.contactName} ${c.phone ?? ""} ${c.city ?? ""}`.toLowerCase().includes(term)))
+    .sort((a, b) => (sort === "name" ? 0 : sort === "orders" ? b.count - a.count : sort === "recent" ? b.last.localeCompare(a.last) : b.value - a.value) || a.storeName.localeCompare(b.storeName));
+  const cities = [...new Set(all.map((c) => c.city).filter((c): c is string => !!c))].sort();
+  const ordering = all.filter((c) => c.count > 0).length;
 
   return (
-    <div>
-      <h1 className="mb-1 text-xl font-semibold text-brand-navy">Customers</h1>
-      <p className="mb-5 text-sm text-brand-muted">
-        Retailers and distributors ordering Wings products, with their order history.
-      </p>
-
-      <div className="mb-5 grid grid-cols-3 gap-3">
-        <Stat label="Customers" value={String(totals.customers)} />
-        <Stat label="Total orders" value={String(totals.orders)} />
-        <Stat label="Lifetime value" value={formatIdr(totals.value)} />
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search store, contact, phone…"
-          className="min-w-[220px] flex-1 rounded-lg border border-brand-border bg-brand-surface px-3 py-2 text-sm outline-none focus:border-brand-blue"
-        />
-        <label className="text-xs font-medium text-brand-muted">
-          City
-          <select
-            value={cityFilter}
-            onChange={(e) => setCityFilter(e.target.value)}
-            className="mt-1 block rounded-lg border border-brand-border bg-brand-surface px-2 py-1.5 text-sm text-foreground outline-none focus:border-brand-blue"
-          >
-            <option value="all">All cities</option>
-            {cities.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs font-medium text-brand-muted">
-          Sort by
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-            className="mt-1 block rounded-lg border border-brand-border bg-brand-surface px-2 py-1.5 text-sm text-foreground outline-none focus:border-brand-blue"
-          >
-            <option value="value">Highest value</option>
-            <option value="orders">Most orders</option>
-            <option value="name">Store name</option>
-          </select>
-        </label>
-      </div>
-
-      {customers === null && <p className="text-sm text-brand-muted">Loading customers…</p>}
-      {customers !== null && rows.length === 0 && (
-        <p className="text-sm text-brand-muted">No customers match these filters.</p>
-      )}
-
-      <div className="overflow-hidden rounded-xl border border-brand-border bg-brand-surface">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-brand-border bg-background text-left text-xs uppercase text-brand-muted">
-              <th className="px-4 py-2">Store</th>
-              <th className="px-4 py-2">Contact</th>
-              <th className="px-4 py-2">City</th>
-              <th className="px-4 py-2">Orders</th>
-              <th className="px-4 py-2">Active</th>
-              <th className="px-4 py-2">Value</th>
-              <th className="px-4 py-2">Last order</th>
-              <th className="px-4 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id} className="border-b border-brand-border last:border-0">
-                <td className="px-4 py-2 font-medium">{c.storeName}</td>
-                <td className="px-4 py-2 text-brand-muted">
-                  {c.contactName}
-                  {c.phone && <span className="block text-xs">{c.phone}</span>}
-                </td>
-                <td className="px-4 py-2 text-brand-muted">{c.city ?? "—"}</td>
-                <td className="px-4 py-2">
-                  {c.orderCount}
-                  {c.needsReview > 0 && (
-                    <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                      {c.needsReview} to review
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-2">{c.active}</td>
-                <td className="px-4 py-2 font-medium">{formatIdr(c.value)}</td>
-                <td className="px-4 py-2 text-xs text-brand-muted">
-                  {c.lastOrder ? new Date(c.lastOrder).toLocaleDateString() : "never"}
-                </td>
-                <td className="px-4 py-2 text-right">
-                  <Link
-                    href={`/admin/orders?customer=${c.id}`}
-                    className="text-xs font-medium text-brand-blue hover:underline"
-                  >
-                    View orders
-                  </Link>
-                </td>
+    <>
+      <PageHeader title="Customers">{ordering} of {plural(all.length, "store")} {ordering === 1 ? "has" : "have"} ordered so far.</PageHeader>
+      <div className="rounded-lg border border-brand-border bg-brand-surface">
+        <div className="flex flex-wrap gap-2 border-b border-brand-border px-4 py-3">
+          <Search label="Search store, contact or phone" value={search} onChange={setSearch} />
+          <Select label="City" value={city} onChange={setCity} options={[["all", "All cities"], ...cities.map((c) => [c, c] as [string, string])]} />
+          <Select label="Sort by" value={sort} onChange={(v) => setSort(v as Sort)} options={[["value", "Highest value"], ["orders", "Most orders"], ["recent", "Latest order"], ["name", "Store name"]]} />
+        </div>
+        {rows.length === 0 ? (
+          <Empty title="No stores match"><Button className="mt-3" onClick={() => { setSearch(""); setCity("all"); }}>Clear filters</Button></Empty>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-brand-muted">
+              <tr className="border-b border-brand-border">
+                <th className="py-2.5 pl-5 pr-3 font-medium">Store</th>
+                <th className="hidden px-3 font-medium md:table-cell">Contact</th>
+                <th className="hidden px-3 text-right font-medium sm:table-cell">Orders</th>
+                <th className="hidden px-3 text-right font-medium lg:table-cell">Still open</th>
+                <th className="hidden px-3 font-medium lg:table-cell">Last order</th>
+                <th className="px-3 pr-5 text-right font-medium">Order value</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id} className="border-b border-brand-border last:border-0">
+                  <td className="py-3 pl-5 pr-3">
+                    {c.count ? <Link href={`/admin/orders?customer=${c.id}`} className="font-medium text-brand-blue hover:underline">{c.storeName}</Link> : <span className="font-medium">{c.storeName}</span>}
+                    <span className="block text-brand-muted">{c.city ?? "No city"}</span>
+                  </td>
+                  <td className="hidden px-3 md:table-cell">{c.contactName}{c.phone && <a href={`tel:${c.phone.replace(/[^+\d]/g, "")}`} className="block text-brand-muted hover:underline">{c.phone}</a>}</td>
+                  <td className="hidden px-3 text-right tabular-nums sm:table-cell">{c.count}{c.review > 0 && <Link href={`/admin/orders?customer=${c.id}&stage=review`} className="block text-xs text-warn hover:underline">{c.review} to review</Link>}</td>
+                  <td className="hidden px-3 text-right tabular-nums lg:table-cell">{c.open}</td>
+                  <td className="hidden px-3 text-brand-muted lg:table-cell">{c.last ? formatDay(c.last) : "None yet"}</td>
+                  <td className="whitespace-nowrap px-3 pr-5 text-right font-medium tabular-nums">{c.count ? formatIdr(c.value) : <span className="font-normal text-brand-muted">No orders yet</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-brand-border bg-brand-surface p-3">
-      <p className="text-xs text-brand-muted">{label}</p>
-      <p className="text-lg font-semibold text-brand-navy">{value}</p>
-    </div>
+    </>
   );
 }
